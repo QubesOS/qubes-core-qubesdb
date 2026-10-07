@@ -790,7 +790,7 @@ int handle_vchan_data(struct db_daemon_data *d) {
  * @param d Daemon global data
  * @param client Client socket from which handle command
  * @param data Data buffer already received from client. Must be no more than
- *             sizeof(struct qdb_hdr).
+ *             sizeof(struct qdb_hdr). May be NULL when data_len is zero.
  * @param data_len Size of filled buffer in 'data'
  * @return 1 on success (message handled and responded, even if response is
  *           error message), 0 if fatal error occured and client should be
