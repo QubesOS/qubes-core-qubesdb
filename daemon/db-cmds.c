@@ -94,6 +94,7 @@ static int verify_data(char *data, int len) {
  * @return 1 if OK, 0 if some invalid field value was detected
  */
 static int verify_hdr(struct qdb_hdr *untrusted_hdr, int vchan) {
+    size_t path_len;
     switch (untrusted_hdr->type) {
         case QDB_CMD_READ:
         case QDB_CMD_LIST:
@@ -125,6 +126,10 @@ static int verify_hdr(struct qdb_hdr *untrusted_hdr, int vchan) {
         return 0;
     if (untrusted_hdr->data_len >= QDB_MAX_DATA)
         return 0;
+    path_len = strlen(untrusted_hdr->path);
+    memset(untrusted_hdr->path + path_len, 0,
+           sizeof(untrusted_hdr->path) - path_len);
+    memset(untrusted_hdr->padding, 0, sizeof(untrusted_hdr->padding));
     return 1;
 }
 
@@ -303,7 +308,12 @@ static int discard_data(struct db_daemon_data *d, struct client *client, int amo
 static int discard_data_and_send_error(struct db_daemon_data *d, struct client *client,
         struct qdb_hdr *hdr) {
     if (discard_data(d, client, hdr->data_len)) {
+        size_t path_len;
+        hdr->path[sizeof(hdr->path) - 1] = '\0';
+        path_len = strlen(hdr->path);
         hdr->type = QDB_RESP_ERROR;
+        memset(hdr->path + path_len, 0, sizeof(hdr->path) - path_len);
+        memset(hdr->padding, 0, sizeof(hdr->padding));
         hdr->data_len = 0;
         if (write_vchan_or_client(d, client, (char*)hdr, sizeof(*hdr)))
             return 1;
@@ -573,6 +583,7 @@ static int handle_multiread(struct db_daemon_data *d, struct client *client,
 #ifndef _WIN32
         strncpy(hdr->path, db_entry->path, sizeof(hdr->path));
 #else
+        memset(hdr->path, 0, sizeof(hdr->path));
         StringCbCopyA(hdr->path, sizeof(hdr->path), db_entry->path);
 #endif
         hdr->data_len = db_entry->value_len;
@@ -588,7 +599,7 @@ static int handle_multiread(struct db_daemon_data *d, struct client *client,
     }
     /* end of data */
     hdr->data_len = 0;
-    hdr->path[0] = 0;
+    memset(hdr->path, 0, sizeof(hdr->path));
     if (!write_vchan_or_client(d, client, (char*)hdr, sizeof(*hdr)))
         return 0;
     return 1;
@@ -631,6 +642,7 @@ static int handle_list(struct db_daemon_data *d, struct client *client,
 #ifndef _WIN32
         strncpy(hdr->path, db_entry->path, sizeof(hdr->path));
 #else
+        memset(hdr->path, 0, sizeof(hdr->path));
         StringCbCopyA(hdr->path, sizeof(hdr->path), db_entry->path);
 #endif
         hdr->data_len = 0;
@@ -640,7 +652,7 @@ static int handle_list(struct db_daemon_data *d, struct client *client,
     }
     /* end of data */
     hdr->data_len = 0;
-    hdr->path[0] = 0;
+    memset(hdr->path, 0, sizeof(hdr->path));
     if (!write_vchan_or_client(d, client, (char*)hdr, sizeof(*hdr)))
         return 0;
     return 1;
@@ -793,7 +805,8 @@ int handle_client_data(struct db_daemon_data *d, struct client *client,
                 "header size, cannot continue\n");
         exit(1);
     }
-    memcpy(&hdr, data, data_len);
+    if (data_len)
+        memcpy(&hdr, data, data_len);
     if (!read_vchan_or_client(d, client,
                     ((char*)&hdr)+data_len, sizeof(hdr)-data_len)) {
         return 0;
@@ -871,9 +884,8 @@ int handle_client_disconnect(struct db_daemon_data *d, struct client *client) {
 int request_full_db_sync(struct db_daemon_data *d) {
     struct qdb_hdr hdr;
 
+    memset(&hdr, 0, sizeof(hdr));
     hdr.type = QDB_CMD_MULTIREAD;
-    hdr.path[0] = 0;
-    hdr.data_len = 0;
 
     return write_vchan_or_client(d, NULL, (char*)&hdr, sizeof(hdr));
 }
