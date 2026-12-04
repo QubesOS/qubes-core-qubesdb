@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 #include <windows.h>
 #include <lmcons.h>
@@ -382,6 +383,7 @@ char *qdb_read(qdb_handle_t h, char *path, unsigned int *value_len) {
     if (!verify_path(path))
         return NULL;
 
+    memset(&hdr, 0, sizeof(hdr));
     hdr.type = QDB_CMD_READ;
     /* already verified string length */
 #ifdef _WIN32
@@ -449,6 +451,7 @@ char **qdb_list(qdb_handle_t h, char *path, unsigned int *list_len) {
     if (!verify_path(path))
         return NULL;
 
+    memset(&hdr, 0, sizeof(hdr));
     hdr.type = QDB_CMD_LIST;
     /* already verified string length */
 #ifdef _WIN32
@@ -544,6 +547,7 @@ char **qdb_multiread(qdb_handle_t h, char *path,
     if (!verify_path(path))
         return NULL;
 
+    memset(&hdr, 0, sizeof(hdr));
     hdr.type = QDB_CMD_MULTIREAD;
     /* already verified string length */
 #ifdef _WIN32
@@ -676,6 +680,7 @@ int qdb_write(qdb_handle_t h, char *path, char *value, unsigned int value_len) {
     if (!value || value_len > QDB_MAX_DATA)
         return 0;
 
+    memset(&hdr, 0, sizeof(hdr));
     hdr.type = QDB_CMD_WRITE;
     /* already verified string length */
 #ifdef _WIN32
@@ -713,6 +718,7 @@ static int qdb__simple_cmd(qdb_handle_t h, char *path, int cmd) {
     if (!verify_path(path))
         return 0;
 
+    memset(&hdr, 0, sizeof(hdr));
     hdr.type = cmd;
     /* already verified string length */
 #ifdef _WIN32

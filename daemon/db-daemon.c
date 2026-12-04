@@ -701,6 +701,7 @@ int init_vchan(struct db_daemon_data *d) {
         fprintf(stderr, "vchan buffer allocation failed\n");
         return 0;
     }
+    memset(&d->vchan_pending_hdr, 0, sizeof(d->vchan_pending_hdr));
     d->vchan_pending_hdr.type = QDB_INVALID_CMD;
 
     if (d->remote_name) {

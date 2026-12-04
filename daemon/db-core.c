@@ -249,6 +249,7 @@ int qubesdb_fire_watches(struct qubesdb *db, char *path) {
     watch = db->watches;
     while (watch) {
         if (strncmp(watch->path, path, watch->cmp_len) == 0) {
+            memset(&hdr, 0, sizeof(hdr));
             hdr.type = QDB_RESP_WATCH;
 #ifndef _WIN32
             strncpy(hdr.path, path, sizeof(hdr.path) - 1);
