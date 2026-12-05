@@ -125,6 +125,8 @@ struct qdb_hdr {
     uint8_t type;
     /** Path, null terminated. See commands descriptions for details */
     char path[QDB_MAX_PATH];
+    /** Explicit alignment padding; must be zero on wire */
+    uint8_t padding[3];
     /** Length of data field in bytes. Maximum value QDB_MAX_DATA */
     uint32_t data_len;
     /** data of data_len bytes */
