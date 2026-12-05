@@ -243,12 +243,12 @@ int qubesdb_remove_watch(struct qubesdb *db, char *path,
 
 int qubesdb_fire_watches(struct qubesdb *db, char *path) {
     struct qubesdb_watch *watch;
-    struct qdb_hdr hdr;
     int fired_anything = 0;
 
     watch = db->watches;
     while (watch) {
         if (strncmp(watch->path, path, watch->cmp_len) == 0) {
+            struct qdb_hdr hdr = { 0 };
             hdr.type = QDB_RESP_WATCH;
 #ifndef _WIN32
             strncpy(hdr.path, path, sizeof(hdr.path) - 1);

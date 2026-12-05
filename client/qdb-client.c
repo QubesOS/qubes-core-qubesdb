@@ -372,7 +372,7 @@ static int verify_path(char *path) {
 }
 
 char *qdb_read(qdb_handle_t h, char *path, unsigned int *value_len) {
-    struct qdb_hdr hdr;
+    struct qdb_hdr hdr = { 0 };
     char *value;
     uint32_t got_data;
     rw_ret_t ret;
@@ -438,7 +438,7 @@ fail:
 }
 
 char **qdb_list(qdb_handle_t h, char *path, unsigned int *list_len) {
-    struct qdb_hdr hdr;
+    struct qdb_hdr hdr = { 0 };
     struct path_list *plist = NULL;
     struct path_list *plist_tmp;
     int count = 0;
@@ -531,7 +531,7 @@ static void free_multiread_entries(char **entries, int count) {
 
 char **qdb_multiread(qdb_handle_t h, char *path,
         unsigned int **values_len, unsigned int *list_len) {
-    struct qdb_hdr hdr;
+    struct qdb_hdr hdr = { 0 };
     int count = 0;
     char *value;
     uint32_t got_data;
@@ -665,7 +665,7 @@ char **qdb_multiread(qdb_handle_t h, char *path,
 /** Write single value to QubesDB, will override existing entry.
  */
 int qdb_write(qdb_handle_t h, char *path, char *value, unsigned int value_len) {
-    struct qdb_hdr hdr;
+    struct qdb_hdr hdr = { 0 };
 
     if (!h)
         return 0;
@@ -706,7 +706,7 @@ int qdb_write(qdb_handle_t h, char *path, char *value, unsigned int value_len) {
  * @return 1 on success, 0 on failure
  */
 static int qdb__simple_cmd(qdb_handle_t h, char *path, int cmd) {
-    struct qdb_hdr hdr;
+    struct qdb_hdr hdr = { 0 };
 
     if (!h)
         return 0;
