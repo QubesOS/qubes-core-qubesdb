@@ -1,3 +1,35 @@
+qubesdb (4.3.4-1) unstable; urgency=medium
+
+  [ Boris Nagaev ]
+  * daemon: wait for incomplete vchan messages
+  * client: remove a key only after a successful read
+  * client: stop wait mode when read or watch fails
+  * client: flush each watch notification to stdout
+  * client: send write payload after reconnecting
+  * client: restore connection state on successful reconnect
+  * client: handle multiread errors without aborting
+  * python: honor vmname keyword when opening QubesDB
+  * python: release temporary multiread value references
+  * daemon: reject clients beyond poll capacity
+  * daemon: make replicated removals idempotent
+  * daemon: queue removal responses during vchan congestion
+
+  [ Rafał Wojdyła ]
+  * windows: builder: collect PDB files
+
+  [ hippalectryon ]
+  * Add README
+  * daemon: ignore SIGPIPE
+  * daemon: in dom0, reconnect to the VM instead of exiting
+
+  [ faycalbaklouti ]
+  * Zero-initialize struct qdb_hdr across client and daemon
+
+  [ Marek Marczykowski-Górecki ]
+  * ci: drop R4.2
+
+ -- Marek Marczykowski-Górecki <marmarek@invisiblethingslab.com>  Tue, 08 Dec 2026 01:47:47 +0100
+
 qubesdb (4.3.3-1) unstable; urgency=medium
 
   [ Marek Marczykowski-Górecki ]
