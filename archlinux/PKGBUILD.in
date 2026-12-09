@@ -13,8 +13,9 @@ depends=(
   systemd-libs
   python-setuptools
   qubes-libvchan
-  # Block updating if there is a major python update as the python API will be in the wrong PYTHONPATH
-  'python<3.15'
+  )
+makedepends=(
+  python
   )
 install=archlinux/PKGBUILD.install
 _pkgnvr="${pkgname}-${pkgver}-${pkgrel}"
@@ -28,6 +29,16 @@ build() {
 }
 
 package() {
+  # Python modules are installed into a version-specific directory, so
+  # block updating to another python minor version until rebuilt
+  local python_ver python_next
+  python_ver=$(python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+  python_next=$(python -c 'import sys; print("%d.%d" % (sys.version_info[0], sys.version_info[1] + 1))')
+  depends+=(
+    "python>=${python_ver}"
+    "python<${python_next}"
+    )
+
   # Install all with python bindings
   cd "${_pkgnvr}"
   make install DESTDIR="$pkgdir" LIBDIR=/usr/lib BINDIR=/usr/bin SBINDIR=/usr/bin
