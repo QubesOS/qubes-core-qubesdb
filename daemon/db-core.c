@@ -13,16 +13,33 @@
 #include <qubesdb.h>
 #include "qubesdb_internal.h"
 
+static void free_entry_value(struct qubesdb_entry *entry) {
+    if (!entry->value)
+        return;
+    buffer_secure_zero(entry->value,
+            entry->value_len > 0 ? (size_t)entry->value_len : 1);
+    free(entry->value);
+    entry->value = NULL;
+    entry->value_len = 0;
+}
+
+static void free_entry(struct qubesdb_entry *entry) {
+    free_entry_value(entry);
+    buffer_secure_zero(entry, sizeof(*entry));
+    free(entry);
+}
+
 struct qubesdb *qubesdb_init(send_watch_notify_t send_notify_func) {
     struct qubesdb *db;
 
-    db = malloc(sizeof (*db));
+    db = calloc(1, sizeof(*db));
     if (!db) {
         return NULL;
     }
 
-    db->entries = malloc(sizeof(*db->entries));
+    db->entries = calloc(1, sizeof(*db->entries));
     if (!db->entries) {
+        buffer_secure_zero(db, sizeof(*db));
         free(db);
         return NULL;
     }
@@ -31,7 +48,14 @@ struct qubesdb *qubesdb_init(send_watch_notify_t send_notify_func) {
     db->entries->next = db->entries;
     db->entries->path[0] = '/';
     db->entries->path[1] = '\0';
-    db->entries->value = strdup("");
+    db->entries->value = calloc(1, 1);
+    if (!db->entries->value) {
+        buffer_secure_zero(db->entries, sizeof(*db->entries));
+        free(db->entries);
+        buffer_secure_zero(db, sizeof(*db));
+        free(db);
+        return NULL;
+    }
     db->entries->value_len = 0;
 
     db->watches = NULL;
@@ -44,6 +68,11 @@ struct qubesdb *qubesdb_init(send_watch_notify_t send_notify_func) {
 void qubesdb_destroy(struct qubesdb *db) {
     struct qubesdb_entry *entry;
     struct qubesdb_entry *tmp_entry;
+    struct qubesdb_watch *watch;
+    struct qubesdb_watch *tmp_watch;
+
+    if (!db)
+        return;
 
     entry = db->entries->next;
 
@@ -53,15 +82,20 @@ void qubesdb_destroy(struct qubesdb *db) {
 
         tmp_entry->prev->next = tmp_entry->next;
         tmp_entry->next->prev = tmp_entry->prev;
-        buffer_secure_zero(tmp_entry->value, tmp_entry->value_len);
-        free(tmp_entry->value);
-        free(tmp_entry);
+        free_entry(tmp_entry);
     }
 
-    buffer_secure_zero(db->entries->value, db->entries->value_len);
-    free(db->entries->value);
-    free(db->entries);
-    // TODO: free watches
+    free_entry(db->entries);
+
+    watch = db->watches;
+    while (watch) {
+        tmp_watch = watch;
+        watch = watch->next;
+        buffer_secure_zero(tmp_watch, sizeof(*tmp_watch));
+        free(tmp_watch);
+    }
+
+    buffer_secure_zero(db, sizeof(*db));
     free(db);
 }
 
@@ -132,24 +166,20 @@ struct qubesdb_entry *qubesdb_insert(struct qubesdb *db, char *path) {
 int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
     struct qubesdb_entry *db_entry;
 
+    if (data_len < 0)
+        return 0;
     db_entry = qubesdb_insert(db, path);
     if (!db_entry) {
         return 0;
     }
-    if (db_entry->value) {
-        buffer_secure_zero(db_entry->value, db_entry->value_len);
-        free(db_entry->value);
-    }
-    if (data_len) {
-        db_entry->value = malloc(data_len);
-        memcpy(db_entry->value, data, data_len);
-    } else {
-        db_entry->value = strdup("");
-    }
+    free_entry_value(db_entry);
+    db_entry->value = calloc(1, data_len > 0 ? (size_t)data_len : 1);
     if (!db_entry->value) {
         fputs("malloc(3) failed\n", stderr);
         _exit(1);
     }
+    if (data_len > 0)
+        memcpy(db_entry->value, data, (size_t)data_len);
     db_entry->value_len = data_len;
     return 1;
 }
@@ -179,9 +209,7 @@ int qubesdb_remove(struct qubesdb *db, char *path) {
 
         tmp_entry->prev->next = tmp_entry->next;
         tmp_entry->next->prev = tmp_entry->prev;
-        buffer_secure_zero(tmp_entry->value, tmp_entry->value_len);
-        free(tmp_entry->value);
-        free(tmp_entry);
+        free_entry(tmp_entry);
         anything_removed = 1;
     }
     return anything_removed;
@@ -226,6 +254,7 @@ int qubesdb_remove_watch(struct qubesdb *db, char *path,
                 db->watches = watch->next;
             tmp_watch = watch;
             watch = watch->next;
+            buffer_secure_zero(tmp_watch, sizeof(*tmp_watch));
             free(tmp_watch);
             anything_removed = 1;
             if (path)

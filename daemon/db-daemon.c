@@ -83,6 +83,7 @@ static int wait_for_full_db_sync(struct db_daemon_data *d) {
 #ifndef _WIN32
 int sigterm_received = 0;
 static void sigterm_handler(int s) {
+    (void)s;
     sigterm_received = 1;
 }
 
@@ -147,6 +148,7 @@ static int disconnect_client(struct db_daemon_data *d, struct client *c) {
                 prev_client->next = client->next;
             else
                 d->client_list = client->next;
+            buffer_secure_zero(client, sizeof(*client));
             free(client);
             break;
         }
@@ -706,25 +708,27 @@ static int init_server_socket(struct db_daemon_data *d) {
 
 int init_vchan(struct db_daemon_data *d) {
     buffer_free(d->vchan_buffer);
+    d->vchan_buffer = NULL;
     if (d->vchan) {
         libvchan_close(d->vchan);
         d->vchan = NULL;
+    }
+    d->remote_connected = 0;
+    memset(&d->vchan_pending_hdr, 0, sizeof(d->vchan_pending_hdr));
+    d->vchan_pending_hdr.type = QDB_INVALID_CMD;
+
+    if (d->remote_name && d->remote_domid == 0) {
+        /* do not connect from dom0 to dom0 */
+        return 1;
     }
     d->vchan_buffer = buffer_create();
     if (!d->vchan_buffer) {
         fprintf(stderr, "vchan buffer allocation failed\n");
         return 0;
     }
-    memset(&d->vchan_pending_hdr, 0, sizeof(d->vchan_pending_hdr));
-    d->vchan_pending_hdr.type = QDB_INVALID_CMD;
 
     if (d->remote_name) {
         /* dom0 part: listen for connection */
-        if (d->remote_domid == 0) {
-            /* do not connect from dom0 to dom0 */
-            d->vchan = NULL;
-            return 1;
-        }
 #ifndef _WIN32
         d->vchan = libvchan_server_init(d->remote_domid, QUBESDB_VCHAN_PORT, 4096, 4096);
 #else
@@ -732,9 +736,11 @@ int init_vchan(struct db_daemon_data *d) {
         // to load the first time after reboot after pvdrivers installation.
         d->vchan = VchanInitServer(d->remote_domid, QUBESDB_VCHAN_PORT, 4096, 5 * 60 * 1000);
 #endif
-        if (!d->vchan)
+        if (!d->vchan) {
+            buffer_free(d->vchan_buffer);
+            d->vchan_buffer = NULL;
             return 0;
-        d->remote_connected = 0;
+        }
     } else {
         /* VM part: connect to admin domain */
 #ifndef _WIN32
@@ -744,8 +750,11 @@ int init_vchan(struct db_daemon_data *d) {
         // to load the first time after reboot after pvdrivers installation.
         d->vchan = VchanInitClient(d->remote_domid, QUBESDB_VCHAN_PORT, 5 * 60 * 1000);
 #endif
-        if (!d->vchan)
+        if (!d->vchan) {
+            buffer_free(d->vchan_buffer);
+            d->vchan_buffer = NULL;
             return 0;
+        }
         d->remote_connected = 1;
     }
     return 1;
@@ -790,7 +799,7 @@ static void remove_pidfile(struct db_daemon_data *d) {
 
     if (stat(pidfile_name, &stat_buf) == 0) {
         /* remove pidfile only if it's the one created this process */
-        if (d->pidfile_ino == stat_buf.st_ino)
+        if ((ino_t)d->pidfile_ino == stat_buf.st_ino)
             unlink(pidfile_name);
     }
 }
@@ -816,7 +825,7 @@ static void close_server_socket(struct db_daemon_data *d) {
         close(d->rw_socket_fd);
         if (stat(rw_sockname.sun_path, &stat_buf) == 0) {
             /* remove the socket only if it's the one created this process */
-            if (d->rw_socket_ino == stat_buf.st_ino)
+            if ((ino_t)d->rw_socket_ino == stat_buf.st_ino)
                 unlink(rw_sockname.sun_path);
         }
     } while(0);
@@ -834,7 +843,7 @@ static void close_server_socket(struct db_daemon_data *d) {
         close(d->ro_socket_fd);
         if (stat(ro_sockname.sun_path, &stat_buf) == 0) {
             /* remove the socket only if it's the one created this process */
-            if (d->ro_socket_ino == stat_buf.st_ino)
+            if ((ino_t)d->ro_socket_ino == stat_buf.st_ino)
                 unlink(ro_sockname.sun_path);
         }
     } while(0);
@@ -986,7 +995,7 @@ int fuzz_main(int argc, char **argv) {
                 break;
             default:
                 close(ready_pipe[1]);
-                if (read(ready_pipe[0], buf, sizeof(buf)) < strlen("ready")) {
+                if (read(ready_pipe[0], buf, sizeof(buf)) < (ssize_t)strlen("ready")) {
                     fprintf(stderr, "startup failed\n");
                     exit(1);
                 }
@@ -1035,6 +1044,8 @@ int fuzz_main(int argc, char **argv) {
 #else /* _WIN32 */
     if (!init_vchan(&d)) {
         fprintf(stderr, "FATAL: vchan initialization failed\n");
+        close_server_socket(&d);
+        qubesdb_destroy(d.db);
         exit(1);
     }
 
@@ -1042,12 +1053,22 @@ int fuzz_main(int argc, char **argv) {
         /* request database sync from dom0 */
         if (!request_full_db_sync(&d)) {
             fprintf(stderr, "FATAL: failed to request DB sync\n");
+            buffer_free(d.vchan_buffer);
+            if (d.vchan)
+                libvchan_close(d.vchan);
+            close_server_socket(&d);
+            qubesdb_destroy(d.db);
             exit(1);
         }
         d.multiread_requested = 1;
         /* wait for complete response */
         if (!wait_for_full_db_sync(&d)) {
             fprintf(stderr, "FATAL: vchan error while waiting for DB sync\n");
+            buffer_free(d.vchan_buffer);
+            if (d.vchan)
+                libvchan_close(d.vchan);
+            close_server_socket(&d);
+            qubesdb_destroy(d.db);
             exit(1);
         }
     }
@@ -1070,11 +1091,24 @@ int fuzz_main(int argc, char **argv) {
     ret = !mainloop(&d);
 #endif /* !_WIN32 */
 
+#ifndef _WIN32
+    while (d.client_list)
+        disconnect_client(&d, d.client_list);
+#endif
+    buffer_free(d.vchan_buffer);
+    d.vchan_buffer = NULL;
+    if (d.vchan) {
+        libvchan_close(d.vchan);
+        d.vchan = NULL;
+    }
+
     close_server_socket(&d);
 
 #ifndef WIN32
     remove_pidfile(&d);
 #endif
+
+    qubesdb_destroy(d.db);
 
     return ret;
 }

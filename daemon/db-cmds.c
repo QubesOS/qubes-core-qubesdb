@@ -287,12 +287,17 @@ static int discard_data(struct db_daemon_data *d, struct client *client, int amo
     char buf[256];
     int data_to_read;
 
+    if (amount < 0)
+        return 0;
     while (amount) {
-        data_to_read = amount < sizeof(buf) ? amount : sizeof(buf);
-        if (!read_vchan_or_client(d, client, buf, data_to_read))
+        data_to_read = (size_t)amount < sizeof(buf) ? amount : (int)sizeof(buf);
+        if (!read_vchan_or_client(d, client, buf, data_to_read)) {
+            buffer_secure_zero(buf, sizeof(buf));
             return 0;
+        }
         amount -= data_to_read;
     }
+    buffer_secure_zero(buf, sizeof(buf));
     return 1;
 }
 
@@ -357,7 +362,7 @@ int write_client_buffered(struct client *client, char *buf, size_t size) {
     }
 
     written = 0;
-    while (written < size) {
+    while ((size_t)written < size) {
         ret = write(client->fd, buf+written, size-written);
         if (ret < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -406,6 +411,7 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
         struct qdb_hdr *hdr) {
     char untrusted_data[QDB_MAX_DATA];
     char *data;
+    int ret = 0;
 
 #ifndef _WIN32
     if (client != NULL && !client->can_write) {
@@ -415,14 +421,15 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
 #endif
 
     if (!read_vchan_or_client(d, client, untrusted_data, hdr->data_len)) {
-        return 0;
+        goto out;
     }
 
     if (!verify_data(untrusted_data, hdr->data_len)) {
         fprintf(stderr, "invalid data received from peer\n");
         /* recovery path */
         hdr->data_len = 0; // data already received
-        return discard_data_and_send_error(d, client, hdr);
+        ret = discard_data_and_send_error(d, client, hdr);
+        goto out;
     }
     data = untrusted_data;
 
@@ -431,7 +438,6 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
         hdr->type = QDB_RESP_ERROR;
         hdr->data_len = 0;
         write_vchan_or_client(d, client, (char*)hdr, sizeof(*hdr));
-        return 0;
     } else {
         if (client != NULL && d->remote_connected) {
             /* if write was from local client, duplicate it through vchan */
@@ -443,10 +449,13 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
         hdr->type = QDB_RESP_OK;
         hdr->data_len = 0;
         if (!write_vchan_or_client(d, client, (char*)hdr, sizeof(*hdr)))
-            return 0;
+            goto out;
         qubesdb_fire_watches(d->db, hdr->path);
-        return 1;
+        ret = 1;
     }
+out:
+    buffer_secure_zero(untrusted_data, sizeof(untrusted_data));
+    return ret;
 }
 
 /** Handle 'rm' command. Modify the database and send notification to other
@@ -669,29 +678,34 @@ static int handle_list(struct db_daemon_data *d, struct client *client,
  */
 static int handle_vchan_multiread_resp(struct db_daemon_data *d, struct qdb_hdr *hdr) {
     char data[QDB_MAX_DATA];
+    int ret = 0;
 
     if (hdr->data_len && libvchan_recv(d->vchan, data, hdr->data_len) < 0) {
         perror("vchan read");
-        return 0;
+        goto out;
     }
 
     if (hdr->path[0] == '\0') {
         /* empty path - end of data */
         d->multiread_requested = 0;
-        return 1;
+        ret = 1;
+        goto out;
     }
 
     if (!verify_data(data, hdr->data_len)) {
         fprintf(stderr, "invalid data received from peer\n");
-        return 0;
+        goto out;
     }
 
     if (!qubesdb_write(d->db, hdr->path, data, hdr->data_len)) {
         fprintf(stderr, "failed to insert entry\n");
-        return 0;
+        goto out;
     }
     qubesdb_fire_watches(d->db, hdr->path);
-    return 1;
+    ret = 1;
+out:
+    buffer_secure_zero(data, sizeof(data));
+    return ret;
 }
 
 /** Handle new vchan command. This functions is called every time when any new
@@ -710,7 +724,7 @@ int handle_vchan_data(struct db_daemon_data *d) {
 
     if (d->vchan_pending_hdr.type == QDB_INVALID_CMD) {
         /* no previous header, retrieve it */
-        if (libvchan_data_ready(d->vchan) < sizeof(untrusted_hdr)) {
+        if (libvchan_data_ready(d->vchan) < (int)sizeof(untrusted_hdr)) {
             /* not enough data in vchan, wait for more */
             return 2;
         }
@@ -801,7 +815,7 @@ int handle_client_data(struct db_daemon_data *d, struct client *client,
     struct qdb_hdr hdr;
     int ret = 1;
 
-    if (data_len > sizeof(hdr)) {
+    if (data_len < 0 || (size_t)data_len > sizeof(hdr)) {
         fprintf(stderr, "BUG(handle_client_data): caller passed more data than "
                 "header size, cannot continue\n");
         exit(1);
@@ -872,6 +886,8 @@ int handle_client_data(struct db_daemon_data *d, struct client *client,
 }
 
 int handle_client_connect(struct db_daemon_data *d, struct client *client) {
+    (void)d;
+    (void)client;
     /* currently nothing */
     return 1;
 }
