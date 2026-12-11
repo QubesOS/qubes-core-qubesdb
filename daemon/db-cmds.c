@@ -120,8 +120,9 @@ static int verify_hdr(struct qdb_hdr *untrusted_hdr, int vchan) {
             /* invalid command */
             return 0;
     }
-    /* ensure path is null terminated */
-    untrusted_hdr->path[sizeof(untrusted_hdr->path)-1] = '\0';
+    /* reject (do not truncate) a path that is not null terminated */
+    if (!memchr(untrusted_hdr->path, '\0', sizeof(untrusted_hdr->path)))
+        return 0;
     if (!verify_path(untrusted_hdr->path))
         return 0;
     if (untrusted_hdr->data_len >= QDB_MAX_DATA)
@@ -245,7 +246,7 @@ static int read_vchan_or_client(struct db_daemon_data *d, struct client *c,
         if (!d->vchan)
             /* if vchan not connected, return error */
             return 0;
-        if (libvchan_recv(d->vchan, data, data_len) < 0) {
+        if (libvchan_recv(d->vchan, data, data_len) != data_len) {
             perror("closing vchan. vchan read");
             libvchan_close(d->vchan);
             d->vchan = NULL;
@@ -406,6 +407,8 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
         struct qdb_hdr *hdr) {
     char untrusted_data[QDB_MAX_DATA];
     char *data;
+    int from_vm = client == NULL && d->remote_name != NULL;
+    static int quota_logged;
 
 #ifndef _WIN32
     if (client != NULL && !client->can_write) {
@@ -426,7 +429,17 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
     }
     data = untrusted_data;
 
-    if (!qubesdb_write(d->db, hdr->path, data, hdr->data_len)) {
+    if (from_vm && !qubesdb_vm_quota_allows(d->db, hdr->path, (int)hdr->data_len)) {
+        if (!quota_logged) {
+            fprintf(stderr, "VM quota exceeded, refusing writes that need more room\n");
+            quota_logged = 1;
+        }
+        hdr->type = QDB_RESP_ERROR;
+        hdr->data_len = 0;
+        return write_vchan_or_client(d, client, (char*)hdr, sizeof(*hdr));
+    }
+
+    if (!qubesdb_write(d->db, hdr->path, data, hdr->data_len, from_vm)) {
         fprintf(stderr, "failed to write path %s\n", hdr->path);
         hdr->type = QDB_RESP_ERROR;
         hdr->data_len = 0;
@@ -670,7 +683,8 @@ static int handle_list(struct db_daemon_data *d, struct client *client,
 static int handle_vchan_multiread_resp(struct db_daemon_data *d, struct qdb_hdr *hdr) {
     char data[QDB_MAX_DATA];
 
-    if (hdr->data_len && libvchan_recv(d->vchan, data, hdr->data_len) < 0) {
+    if (hdr->data_len &&
+            libvchan_recv(d->vchan, data, hdr->data_len) != (int)hdr->data_len) {
         perror("vchan read");
         return 0;
     }
@@ -686,7 +700,7 @@ static int handle_vchan_multiread_resp(struct db_daemon_data *d, struct qdb_hdr 
         return 0;
     }
 
-    if (!qubesdb_write(d->db, hdr->path, data, hdr->data_len)) {
+    if (!qubesdb_write(d->db, hdr->path, data, hdr->data_len, 0)) {
         fprintf(stderr, "failed to insert entry\n");
         return 0;
     }
@@ -710,11 +724,15 @@ int handle_vchan_data(struct db_daemon_data *d) {
 
     if (d->vchan_pending_hdr.type == QDB_INVALID_CMD) {
         /* no previous header, retrieve it */
-        if (libvchan_data_ready(d->vchan) < sizeof(untrusted_hdr)) {
+        if (d->remote_name &&
+                buffer_datacount(d->vchan_buffer) >= QDB_VM_MAX_QUEUED)
+            return 2;
+        if (libvchan_data_ready(d->vchan) < (int)sizeof(untrusted_hdr)) {
             /* not enough data in vchan, wait for more */
             return 2;
         }
-        if (libvchan_recv(d->vchan, &untrusted_hdr, sizeof(untrusted_hdr)) < 0) {
+        if (libvchan_recv(d->vchan, &untrusted_hdr, sizeof(untrusted_hdr)) !=
+                (int)sizeof(untrusted_hdr)) {
             perror("vchan read");
             return 0;
         }
@@ -820,6 +838,8 @@ int handle_client_data(struct db_daemon_data *d, struct client *client,
 #else
                 CLIENT_SOCKET_FORMAT "\n", client->id);
 #endif
+        if (hdr.data_len >= QDB_MAX_DATA)
+            return 0;
         /* recovery path */
         return discard_data_and_send_error(d, client, &hdr);
     }

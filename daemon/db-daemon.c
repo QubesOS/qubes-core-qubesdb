@@ -748,6 +748,9 @@ int init_vchan(struct db_daemon_data *d) {
             return 0;
         d->remote_connected = 1;
     }
+#if defined(BACKEND_VMM_xen) && !defined(_WIN32)
+    libvchan_set_blocking(d->vchan, false);
+#endif
     return 1;
 }
 
