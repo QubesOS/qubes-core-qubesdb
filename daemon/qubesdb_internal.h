@@ -41,6 +41,7 @@ struct qubesdb_entry {
     char path[QDB_MAX_PATH];
     char *value;
     int value_len;
+    int from_vm;    /* value was written by the VM: counted in its quota */
 };
 
 struct qubesdb_watch {
@@ -50,10 +51,20 @@ struct qubesdb_watch {
     struct client *client;
 };
 
+/* What a VM may keep stored in its dom0-side daemon. Writes by dom0's own
+ * clients are not counted, so a VM cannot use up room that dom0 needs. */
+#define QDB_VM_MAX_ENTRIES 16384
+#define QDB_VM_MAX_VALUE_BYTES (16 * 1024 * 1024)
+/* Once this many bytes are queued for a VM that does not read them, the
+ * dom0-side daemon takes no new message from that VM until they are sent. */
+#define QDB_VM_MAX_QUEUED (1024 * 1024)
+
 struct qubesdb {
     struct qubesdb_entry *entries;
     struct qubesdb_watch *watches;
     send_watch_notify_t send_watch_notify;
+    size_t vm_entries;          /* entries with from_vm set */
+    size_t vm_value_bytes;      /* sum of their value_len */
 #ifdef _WIN32
     PIPE_SERVER pipe_server; // needed to communicate with clients
 #endif
@@ -106,7 +117,9 @@ struct qubesdb_entry *qubesdb_search(struct qubesdb *db, char *path, int exact);
 /* if entry already exists, return that entry - do not duplicate */
 struct qubesdb_entry *qubesdb_insert(struct qubesdb *db, char *path);
 
-int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len);
+int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len,
+        int from_vm);
+int qubesdb_vm_quota_allows(struct qubesdb *db, char *path, int data_len);
 
 /* if key ends with '/', remove whole directory */
 /* return 1 if anything removed (and should fire watches), 0 otherwise */

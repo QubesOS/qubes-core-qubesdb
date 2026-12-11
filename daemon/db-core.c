@@ -33,10 +33,13 @@ struct qubesdb *qubesdb_init(send_watch_notify_t send_notify_func) {
     db->entries->path[1] = '\0';
     db->entries->value = strdup("");
     db->entries->value_len = 0;
+    db->entries->from_vm = 0;
 
     db->watches = NULL;
 
     db->send_watch_notify = send_notify_func;
+    db->vm_entries = 0;
+    db->vm_value_bytes = 0;
 
     return db;
 }
@@ -129,7 +132,23 @@ struct qubesdb_entry *qubesdb_insert(struct qubesdb *db, char *path) {
     }
 }
 
-int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
+int qubesdb_vm_quota_allows(struct qubesdb *db, char *path, int data_len) {
+    struct qubesdb_entry *entry = qubesdb_search(db, path, 1);
+    size_t entries = db->vm_entries;
+    size_t bytes = db->vm_value_bytes;
+
+    if (data_len < 0)
+        return 0;
+    if (entry && entry->from_vm) {
+        entries--;
+        bytes -= (size_t)entry->value_len;
+    }
+    return entries < QDB_VM_MAX_ENTRIES &&
+        bytes + (size_t)data_len <= QDB_VM_MAX_VALUE_BYTES;
+}
+
+int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len,
+        int from_vm) {
     struct qubesdb_entry *db_entry;
 
     db_entry = qubesdb_insert(db, path);
@@ -142,7 +161,8 @@ int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
     }
     if (data_len) {
         db_entry->value = malloc(data_len);
-        memcpy(db_entry->value, data, data_len);
+        if (db_entry->value)
+            memcpy(db_entry->value, data, data_len);
     } else {
         db_entry->value = strdup("");
     }
@@ -150,7 +170,16 @@ int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
         fputs("malloc(3) failed\n", stderr);
         _exit(1);
     }
+    if (db_entry->from_vm) {
+        db->vm_entries--;
+        db->vm_value_bytes -= (size_t)db_entry->value_len;
+    }
     db_entry->value_len = data_len;
+    db_entry->from_vm = from_vm;
+    if (from_vm) {
+        db->vm_entries++;
+        db->vm_value_bytes += (size_t)data_len;
+    }
     return 1;
 }
 
@@ -179,6 +208,10 @@ int qubesdb_remove(struct qubesdb *db, char *path) {
 
         tmp_entry->prev->next = tmp_entry->next;
         tmp_entry->next->prev = tmp_entry->prev;
+        if (tmp_entry->from_vm) {
+            db->vm_entries--;
+            db->vm_value_bytes -= (size_t)tmp_entry->value_len;
+        }
         buffer_secure_zero(tmp_entry->value, tmp_entry->value_len);
         free(tmp_entry->value);
         free(tmp_entry);
