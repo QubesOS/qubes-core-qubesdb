@@ -50,10 +50,15 @@ struct qubesdb_watch {
     struct client *client;
 };
 
+/* dom0's daemon refuses writes from the VM that would make the database
+ * size (see struct qubesdb) larger than this */
+#define QDB_VM_MAX_SIZE (16 * 1024 * 1024)
+
 struct qubesdb {
     struct qubesdb_entry *entries;
     struct qubesdb_watch *watches;
     send_watch_notify_t send_watch_notify;
+    size_t size; /* bytes used by entries and their values */
 #ifdef _WIN32
     PIPE_SERVER pipe_server; // needed to communicate with clients
 #endif

@@ -37,6 +37,7 @@ struct qubesdb *qubesdb_init(send_watch_notify_t send_notify_func) {
     db->watches = NULL;
 
     db->send_watch_notify = send_notify_func;
+    db->size = 0;
 
     return db;
 }
@@ -137,8 +138,12 @@ int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
         return 0;
     }
     if (db_entry->value) {
+        db->size -= db_entry->value_len;
         buffer_secure_zero(db_entry->value, db_entry->value_len);
         free(db_entry->value);
+    } else {
+        /* new entry */
+        db->size += sizeof(*db_entry);
     }
     if (data_len) {
         db_entry->value = malloc(data_len);
@@ -151,6 +156,7 @@ int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
         _exit(1);
     }
     db_entry->value_len = data_len;
+    db->size += data_len;
     return 1;
 }
 
@@ -179,6 +185,7 @@ int qubesdb_remove(struct qubesdb *db, char *path) {
 
         tmp_entry->prev->next = tmp_entry->next;
         tmp_entry->next->prev = tmp_entry->prev;
+        db->size -= sizeof(*tmp_entry) + tmp_entry->value_len;
         buffer_secure_zero(tmp_entry->value, tmp_entry->value_len);
         free(tmp_entry->value);
         free(tmp_entry);

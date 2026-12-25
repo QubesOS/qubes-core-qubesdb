@@ -414,6 +414,20 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
     }
 #endif
 
+    /* don't let the VM grow dom0's copy of its database without limit */
+    if (client == NULL && d->remote_name &&
+            d->db->size + sizeof(struct qubesdb_entry) + hdr->data_len >
+            QDB_VM_MAX_SIZE) {
+        /* replacing a value frees the old one */
+        struct qubesdb_entry *old = qubesdb_search(d->db, hdr->path, 1);
+
+        if (!old || d->db->size - old->value_len + hdr->data_len >
+                QDB_VM_MAX_SIZE) {
+            fprintf(stderr, "database size limit reached, refusing write from VM\n");
+            return discard_data_and_send_error(d, client, hdr);
+        }
+    }
+
     if (!read_vchan_or_client(d, client, untrusted_data, hdr->data_len)) {
         return 0;
     }
