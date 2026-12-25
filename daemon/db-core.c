@@ -142,7 +142,6 @@ int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
     }
     if (data_len) {
         db_entry->value = malloc(data_len);
-        memcpy(db_entry->value, data, data_len);
     } else {
         db_entry->value = strdup("");
     }
@@ -150,6 +149,7 @@ int qubesdb_write(struct qubesdb *db, char *path, char *data, int data_len) {
         fputs("malloc(3) failed\n", stderr);
         _exit(1);
     }
+    memcpy(db_entry->value, data, data_len);
     db_entry->value_len = data_len;
     return 1;
 }
