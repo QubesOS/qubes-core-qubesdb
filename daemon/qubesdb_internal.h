@@ -77,6 +77,8 @@ struct db_daemon_data {
     int remote_connected;       /* if remote daemon connected and ready for
                                  * processing requests (i.e. have
                                  * synchronised database */
+    int vchan_reconnect;        /* vchan write failed; mainloop must drop and
+                                 * re-initialize the vchan connection */
 #ifdef _WIN32
     PIPE_SERVER pipe_server;
     SECURITY_ATTRIBUTES sa;

@@ -60,20 +60,48 @@ void buffer_free(struct buffer *b) {
 
 int buffer_append(struct buffer *b, char *buf, int size)
 {
-    if (size + b->data_offset + b->data_count > b->buffer_size) {
-        int newsize = b->data_count + size + BUFFER_SIZE_MIN;
-        char *newbuf;
-        newbuf = malloc(newsize);
-        if (!newbuf) {
-            perror("malloc");
-            return 0;
+    char *newbuf;
+    size_t data_offset, data_count, newsize;
+
+    if (size < 0 || b->buffer_size < 0 || b->data_offset < 0 ||
+            b->data_count < 0 || b->data_offset > b->buffer_size ||
+            b->data_count > b->buffer_size - b->data_offset) {
+        fprintf(stderr, "buffer: invalid append size or state\n");
+        return 0;
+    }
+    if (size == 0)
+        return 1;
+    data_offset = (size_t)b->data_offset;
+    data_count = (size_t)b->data_count;
+    if (data_count > BUFFER_SIZE_MAX ||
+            (size_t)size > BUFFER_SIZE_MAX - data_count) {
+        fprintf(stderr, "buffer: refusing to grow past %d bytes\n",
+                BUFFER_SIZE_MAX);
+        return 0;
+    }
+    if (data_offset + data_count + (size_t)size >
+            (size_t)b->buffer_size) {
+        if (data_offset > 0 && data_count + (size_t)size <=
+                (size_t)b->buffer_size) {
+            memmove(b->buffer, b->buffer + data_offset, data_count);
+            buffer_secure_zero(b->buffer + data_count, data_offset);
+            b->data_offset = 0;
+        } else {
+            newsize = data_count + (size_t)size + BUFFER_SIZE_MIN;
+            if (newsize > BUFFER_SIZE_MAX)
+                newsize = BUFFER_SIZE_MAX;
+            newbuf = malloc(newsize);
+            if (!newbuf) {
+                perror("malloc");
+                return 0;
+            }
+            memcpy(newbuf, b->buffer + data_offset, data_count);
+            buffer_secure_zero(b->buffer, b->buffer_size);
+            free(b->buffer);
+            b->buffer = newbuf;
+            b->buffer_size = (int)newsize;
+            b->data_offset = 0;
         }
-        memcpy(newbuf, b->buffer + b->data_offset, b->data_count);
-        buffer_secure_zero(b->buffer, b->buffer_size);
-        free(b->buffer);
-        b->buffer = newbuf;
-        b->buffer_size = newsize;
-        b->data_offset = 0;
     }
     memcpy(b->buffer + b->data_offset + b->data_count, buf, size);
     b->data_count += size;

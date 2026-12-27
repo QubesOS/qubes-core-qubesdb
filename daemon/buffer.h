@@ -37,6 +37,11 @@ struct buffer {
 
 #define BUFFER_SIZE_MIN 8192
 
+/* Upper bound for a single buffer. A full QubesDB dump fits in a few
+ * megabytes; stopping at 64 MiB keeps a peer that does not drain its
+ * vchan connection from growing daemon memory without limit. */
+#define BUFFER_SIZE_MAX (64 * 1024 * 1024)
+
 struct buffer *buffer_create(void);
 void buffer_free(struct buffer *b);
 int buffer_append(struct buffer *b, char *buf, int size);

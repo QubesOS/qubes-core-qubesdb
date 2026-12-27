@@ -10,6 +10,7 @@
 
 #include <qubes-io.h>
 #else
+#include <sys/socket.h>
 #include <unistd.h>
 #endif
 
@@ -198,8 +199,7 @@ int write_vchan_or_client(struct db_daemon_data *d, struct client *c,
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 /* receiver doesn't have space for more data,
                  * buffer actual requested data and exit */
-                buffer_append(write_queue, data, data_len);
-                return 1;
+                return buffer_append(write_queue, data, data_len);
             }
             perror("vchan/client write");
             return 0;
@@ -219,8 +219,7 @@ int write_vchan_or_client(struct db_daemon_data *d, struct client *c,
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
                 /* receiver doesn't have space for more data,
                  * buffer remaining requested data and exit */
-                buffer_append(write_queue, data+count, data_len-count);
-                return 1;
+                return buffer_append(write_queue, data+count, data_len-count);
             }
             perror("vchan/client write");
             return 0;
@@ -327,7 +326,8 @@ static int discard_data_and_send_error(struct db_daemon_data *d, struct client *
  * @param client Client connection
  * @param buf Data to send
  * @param len Amount of data
- * @return 1 on when everything was sent, 0 otherwise (errors, some data buffered)
+ * @return 1 when everything was sent, 0 when some data was buffered, -1 on
+ *         error (the connection must be dropped)
  */
 int write_client_buffered(struct client *client, char *buf, size_t size) {
     int ret, buf_datacount, written;
@@ -336,19 +336,26 @@ int write_client_buffered(struct client *client, char *buf, size_t size) {
 
     if (fcntl(client->fd, F_SETFL, O_NONBLOCK) < 0) {
         perror("fcntl");
-        return 0;
+        return -1;
     }
     while ((buf_datacount = buffer_datacount(client->write_queue))) {
         ret = write(client->fd, buffer_data(client->write_queue), buf_datacount);
         if (ret < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                buffer_append(client->write_queue, buf, size);
-                ret = 0;
+                if (!buffer_append(client->write_queue, buf, size)) {
+                    /* cannot keep the response queued; make the main loop
+                     * drop the client so a partial frame is never resumed */
+                    buffer_substract(client->write_queue, buf_datacount);
+                    shutdown(client->fd, SHUT_RDWR);
+                    ret = -1;
+                } else {
+                    ret = 0;
+                }
                 goto out;
             } else {
                 /* discard the data, then probably close socket */
                 buffer_substract(client->write_queue, buf_datacount);
-                ret = 0;
+                ret = -1;
                 goto out;
             }
             break;
@@ -361,11 +368,17 @@ int write_client_buffered(struct client *client, char *buf, size_t size) {
         ret = write(client->fd, buf+written, size-written);
         if (ret < 0) {
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
-                buffer_append(client->write_queue, buf+written, size-written);
+                if (!buffer_append(client->write_queue, buf+written,
+                            size-written)) {
+                    shutdown(client->fd, SHUT_RDWR);
+                    ret = -1;
+                } else {
+                    ret = 0;
+                }
                 goto out;
             } else {
                 perror("client write");
-                ret = 0;
+                ret = -1;
                 goto out;
             }
         }
@@ -375,7 +388,7 @@ int write_client_buffered(struct client *client, char *buf, size_t size) {
 out:
     if (fcntl(client->fd, F_SETFL, 0) < 0) {
         perror("fcntl");
-        return 0;
+        return -1;
     }
     return ret;
 }
@@ -388,6 +401,17 @@ int send_watch_notify(struct client *c, char *buf, size_t len, PIPE_SERVER ps)
     return 1;
 }
 #endif
+
+/** Schedule a vchan reconnect after a failed replicated write so the peer
+ * reconnects and re-synchronizes instead of reading a misframed stream.
+ * The mainloop owns d->vchan and performs the reconnect.
+ * @param d Daemon global data
+ */
+static void mark_vchan_reconnect(struct db_daemon_data *d) {
+    fprintf(stderr, "vchan write failed, reconnecting\n");
+    d->remote_connected = 0;
+    d->vchan_reconnect = 1;
+}
 
 /** Handle 'write' command. Modify the database and send notification to other
  * vchan side (if command received from local client). After modification (and
@@ -435,10 +459,11 @@ static int handle_write(struct db_daemon_data *d, struct client *client,
     } else {
         if (client != NULL && d->remote_connected) {
             /* if write was from local client, duplicate it through vchan */
-            write_vchan_or_client(d, NULL,
-                    (char*)hdr, sizeof(*hdr));
-            write_vchan_or_client(d, NULL,
-                    data, hdr->data_len);
+            if (!write_vchan_or_client(d, NULL,
+                        (char*)hdr, sizeof(*hdr)) ||
+                    !write_vchan_or_client(d, NULL,
+                        data, hdr->data_len))
+                mark_vchan_reconnect(d);
         }
         hdr->type = QDB_RESP_OK;
         hdr->data_len = 0;
@@ -488,8 +513,9 @@ static int handle_rm(struct db_daemon_data *d, struct client *client,
     } else {
         if (client != NULL && d->remote_connected) {
             /* if rm was from local client, duplicate it through vchan */
-            write_vchan_or_client(d, NULL,
-                    (char*)hdr, sizeof(*hdr));
+            if (!write_vchan_or_client(d, NULL,
+                        (char*)hdr, sizeof(*hdr)))
+                mark_vchan_reconnect(d);
         }
         hdr->type = QDB_RESP_OK;
         hdr->data_len = 0;

@@ -44,7 +44,7 @@ struct thread_param {
 mode_t rw_socket_mode = 0666;
 #endif
 
-int init_vchan(struct db_daemon_data *d);
+static int init_vchan(struct db_daemon_data *d);
 
 static int wait_for_full_db_sync(struct db_daemon_data *d) {
 #ifdef _WIN32
@@ -252,6 +252,13 @@ int mainloop(struct db_daemon_data *d) {
 
         case 2: {
             // vchan read
+            AcquireSRWLockExclusive(&d->lock);
+            if (d->vchan_reconnect) {
+                d->vchan_reconnect = 0;
+                ReleaseSRWLockExclusive(&d->lock);
+                return 0;
+            }
+            ReleaseSRWLockExclusive(&d->lock);
             if (d->remote_connected && !libvchan_is_open(d->vchan)) {
                 fprintf(stderr, "vchan closed\n");
                 if (!d->remote_name) {
@@ -468,6 +475,28 @@ static size_t fill_fdsets_for_select(struct db_daemon_data *d,
     return total_fds;
 }
 
+/** Drop and re-initialize the vchan connection after a vchan error.
+ * The VM daemon exits so systemd restarts it and dom0 does a full sync;
+ * the dom0 daemon reconnects its vchan server.
+ * @param d Daemon global data
+ * @param reason What failed, for the log
+ * @return 1 on success, 0 if the daemon must exit
+ */
+static int handle_vchan_reconnect(struct db_daemon_data *d,
+        const char *reason) {
+    d->vchan_reconnect = 0;
+    if (!d->remote_name) {
+        fprintf(stderr, "FATAL: %s\n", reason);
+        exit(1);
+    }
+    fprintf(stderr, "%s, reconnecting\n", reason);
+    if (!init_vchan(d)) {
+        fprintf(stderr, "vchan reconnection failed\n");
+        return 0;
+    }
+    return 1;
+}
+
 static int mainloop(struct db_daemon_data *d) {
     struct client *client;
     int ret;
@@ -536,23 +565,20 @@ static int mainloop(struct db_daemon_data *d) {
                 }
             }
             /* trigger pending data write */
-            if (libvchan_buffer_space(d->vchan))
-                write_vchan_or_client(d, NULL, NULL, 0);
+            if (libvchan_buffer_space(d->vchan) &&
+                    !write_vchan_or_client(d, NULL, NULL, 0)) {
+                if (!handle_vchan_reconnect(d, "vchan write failed"))
+                    return 0;
+            }
             while (libvchan_data_ready(d->vchan)) {
                 int handle_ret = handle_vchan_data(d);
-                if (!handle_ret && d->remote_name) {
+                if (!handle_ret) {
                     /* bad data from the VM: drop the connection and wait for
                      * the VM to reconnect and re-sync */
-                    fprintf(stderr, "vchan data processing failed, reconnecting\n");
-                    if (!init_vchan(d)) {
-                        fprintf(stderr, "vchan reconnection failed\n");
+                    if (!handle_vchan_reconnect(d,
+                                "vchan data processing failed"))
                         return 0;
-                    }
                     break;
-                }
-                if (!handle_ret) {
-                    fprintf(stderr, "FATAL: vchan data processing failed\n");
-                    exit(1);
                 }
                 /* No progress until the peer writes the rest. */
                 if (handle_ret == 2)
@@ -579,6 +605,10 @@ static int mainloop(struct db_daemon_data *d) {
             client = client->next;
         }
         assert(current_fd == nfds);
+
+        if (d->vchan_reconnect &&
+                !handle_vchan_reconnect(d, "vchan write failed"))
+            return 0;
 
         if (fds[0].revents) {
             accept_new_client(d, 1);
@@ -704,7 +734,8 @@ static int init_server_socket(struct db_daemon_data *d) {
 
 #endif /* !_WIN32 */
 
-int init_vchan(struct db_daemon_data *d) {
+static int init_vchan(struct db_daemon_data *d) {
+    d->remote_connected = 0;
     buffer_free(d->vchan_buffer);
     if (d->vchan) {
         libvchan_close(d->vchan);
@@ -734,7 +765,6 @@ int init_vchan(struct db_daemon_data *d) {
 #endif
         if (!d->vchan)
             return 0;
-        d->remote_connected = 0;
     } else {
         /* VM part: connect to admin domain */
 #ifndef _WIN32
