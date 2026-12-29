@@ -2,7 +2,6 @@
 #include <stdlib.h>
 #ifdef _WIN32
 #include <windows.h>
-#include <lmcons.h>
 #include <strsafe.h>
 #include <log.h>
 #include <qubes-io.h>
@@ -67,21 +66,7 @@ static int connect_to_daemon(struct qdb_handle *qh) {
     if (qh->vmname && strcmp(qh->vmname, "dom0") != 0) {
         StringCbPrintf(pipe_name, sizeof(pipe_name), QDB_DAEMON_PATH_PATTERN, qh->vmname);
     } else {
-#ifdef BACKEND_VMM_wni
-        /* on WNI we don't have separate namespace for each VM (all is in the
-         * single system) */
-        DWORD user_name_len = UNLEN + 1;
-        WCHAR user_name[user_name_len];
-
-        if (!GetUserName(user_name, &user_name_len)) {
-            win_perror("GetUserName");
-            return 0;
-        }
-        StringCbPrintf(pipe_name, sizeof(pipe_name), QDB_DAEMON_LOCAL_PATH, user_name);
-#else
-
         StringCbPrintf(pipe_name, sizeof(pipe_name), QDB_DAEMON_LOCAL_PATH);
-#endif
     }
 
     qh->read_pipe = INVALID_HANDLE_VALUE;

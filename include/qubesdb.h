@@ -104,12 +104,7 @@ enum qdb_msg {
 #endif
 /** Socket path for VM part of daemon */
 #ifdef WIN32
-#ifdef BACKEND_VMM_wni
-// filled with domain name
-#define QDB_DAEMON_LOCAL_PATH L"\\\\.\\pipe\\%s\\qubesdb.sock"
-#else
 #define QDB_DAEMON_LOCAL_PATH L"\\\\.\\pipe\\qubesdb.sock"
-#endif
 #else
 #define QDB_DAEMON_LOCAL_RW_PATH "/var/run/qubes/qubesdb.sock"
 #define QDB_DAEMON_LOCAL_RO_PATH "/var/run/qubes/qubesdb.ro.sock"

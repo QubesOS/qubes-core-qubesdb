@@ -14,7 +14,6 @@
 #else
 #include <windows.h>
 #include <sddl.h>
-#include <lmcons.h>
 #include <strsafe.h>
 
 #include <log.h>
